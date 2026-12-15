@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#000000">
+<title>GeoAR Compass</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;700&display=swap">
+<style>
+:root{--acc:#ff4f00;--panel:rgba(14,15,17,.92);--line:rgba(255,255,255,.14)}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#000;color:#f2f2f2;font:16px/1.45 Geist,system-ui,sans-serif;overflow:hidden;touch-action:manipulation}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:#26282c;border-radius:10px;min-height:44px;padding:0 14px}
+button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+[hidden]{display:none!important}
+#safe{position:fixed;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);visibility:hidden;pointer-events:none}
+#ar{position:fixed;inset:0;background:radial-gradient(circle at 50% 40%,#1d2430,#05070a)}
+#cam{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#hud{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+#map{position:fixed;inset:0;bottom:calc(64px + env(safe-area-inset-bottom));background:#111}
+#burger{position:fixed;right:12px;top:calc(env(safe-area-inset-top) + 112px);z-index:1000;width:48px;height:48px;padding:0;background:var(--panel);border:1px solid var(--line);display:grid;place-content:center;gap:5px}
+#burger span{display:block;width:22px;height:2px;background:#fff;border-radius:2px}
+#tabs{position:fixed;left:0;right:0;bottom:0;z-index:1000;display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:8px 12px calc(8px + env(safe-area-inset-bottom));background:var(--panel);border-top:1px solid var(--line)}
+#tabs button{font-weight:700;letter-spacing:.02em}
+#tabs button.on{background:var(--acc);color:#000}
+#status{position:fixed;left:12px;top:calc(env(safe-area-inset-top) + 118px);z-index:999;font-size:13px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px 8px;max-width:calc(100% - 90px)}
+#toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 150px);transform:translateX(-50%);z-index:2000;background:var(--acc);color:#000;font-weight:700;padding:8px 14px;border-radius:10px;font-size:14px;opacity:0;transition:opacity .25s;pointer-events:none;text-align:center;max-width:90%}
+#toast.show{opacity:1}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="safe"></div>
+
+<div id="ar"><video id="cam" playsinline muted autoplay></video><canvas id="hud"></canvas></div>
+<div id="map" hidden></div>
+
+<button id="burger" aria-label="Menu"><span></span><span></span><span></span></button>
+<div id="status">Starting…</div>
+<nav id="tabs"><button data-m="ar" class="on">AR view</button><button data-m="map">Map</button></nav>
+<div id="toast"></div>
+
+<style>
+#menu{position:fixed;top:0;right:0;bottom:0;width:min(360px,92vw);z-index:1500;background:var(--panel);border-left:1px solid var(--line);overflow-y:auto;padding:calc(env(safe-area-inset-top) + 14px) 16px calc(env(safe-area-inset-bottom) + 20px);backdrop-filter:blur(8px)}
+#menu h2{font-size:20px;margin:0}
+#menu h3{font-size:14px;font-weight:500;color:#aaa;margin:20px 0 8px}
+.hd{display:flex;justify-content:space-between;align-items:center}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips button{min-height:40px;padding:0 12px;font-size:14px}
+.chips button.on{background:var(--acc);color:#000;font-weight:700}
+.row{display:flex;gap:8px;align-items:center;margin:6px 0}
+.row label{flex:1;font-size:14px}
+.row input[type=number],.row select{width:96px;background:#1b1c1f;border:1px solid var(--line);border-radius:8px;padding:8px;font-size:16px}
+.row input[type=range]{flex:1;accent-color:var(--acc)}
+#list{display:grid;gap:6px}
+.li{display:flex;align-items:center;gap:10px;background:#1b1c1f;border-radius:10px;padding:6px 6px 6px 10px}
+.li i{width:14px;height:14px;border-radius:50%;flex:none;border:1px solid #000}
+.li div{flex:1;font-size:14px;line-height:1.25}
+.li small{color:#aaa}
+.li button{min-height:38px;font-size:13px}
+textarea{width:100%;height:90px;background:#1b1c1f;border:1px solid var(--line);border-radius:8px;padding:8px;font-size:13px}
+.note{font-size:13px;color:#999;margin:6px 0 0}
+</style>
+<aside id="menu" hidden>
+  <div class="hd"><h2>Settings</h2><button id="closeMenu">Close</button></div>
+  <h3>Marker range</h3>
+  <div class="chips" id="ranges"></div>
+  <div class="row"><label for="rangeKm">Custom range (km)</label><input id="rangeKm" type="number" min="0" step="0.1" inputmode="decimal"></div>
+  <h3>Compass</h3>
+  <div class="row"><label for="span">Strip width</label><select id="span"><option value="800">800 mils (45°)</option><option value="1600">1600 mils (90°)</option><option value="3200">3200 mils (180°)</option></select></div>
+  <div class="row"><label for="fov">Camera FOV <b id="fovV"></b>°</label><input id="fov" type="range" min="35" max="100" step="1"></div>
+  <div class="row"><label for="decl">Magnetic declination (° E +)</label><input id="decl" type="number" step="0.1" inputmode="decimal"></div>
+  <p class="note">Phone compasses read magnetic north. Add declination to show true north (UK is close to 0° at present; check the current value for your area).</p>
+  <h3>Position</h3>
+  <button id="setPos" style="width:100%">Set my position on the map</button>
+  <button id="useGps" style="width:100%;margin-top:6px">Use GPS again</button>
+  <h3>Markers</h3>
+  <div id="list"></div>
+  <h3>Backup</h3>
+  <div class="row"><button id="exp">Copy JSON</button><button id="imp">Import from box</button><button id="reset">Demo set</button></div>
+  <textarea id="io" placeholder="Paste marker JSON here to import"></textarea>
+</aside>
+
+<style>
+#dlg{position:fixed;inset:0;z-index:1800;background:rgba(0,0,0,.5);display:grid;align-items:end}
+#dlg form{background:#141517;border-top:1px solid var(--line);border-radius:16px 16px 0 0;padding:16px 16px calc(env(safe-area-inset-bottom) + 16px);display:grid;gap:12px;max-width:520px;width:100%;margin:0 auto}
+#dlg h2{font-size:18px;margin:0}
+#dlg input[type=text]{background:#1b1c1f;border:1px solid var(--line);border-radius:10px;padding:10px;font-size:16px;width:100%}
+#sw{display:flex;flex-wrap:wrap;gap:10px}
+#sw label{width:40px;height:40px;border-radius:50%;border:2px solid #000;box-shadow:0 0 0 2px transparent;cursor:pointer}
+#sw input{position:absolute;opacity:0;pointer-events:none}
+#sw input:checked+label{box-shadow:0 0 0 3px #fff}
+#sw input:focus-visible+label{outline:2px solid var(--acc);outline-offset:4px}
+#ll{font-size:13px;color:#aaa}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+.btns button{flex:1}
+#save{background:var(--acc);color:#000;font-weight:700}
+#del{background:#5a1a16}
+</style>
+<div id="dlg" hidden><form id="f" autocomplete="off">
+  <h2 id="dlgT">New marker</h2>
+  <input type="text" name="name" maxlength="40" placeholder="Label, e.g. Rally point">
+  <div id="sw"></div>
+  <div id="ll"></div>
+  <div class="btns"><button type="submit" id="save">Save</button><button type="button" id="del">Remove</button><button type="button" id="cancel">Cancel</button></div>
+  <button type="button" id="here">Set as my position instead</button>
+</form></div>
+
+<style>
+#start{position:fixed;inset:0;z-index:3000;background:#0b0c0e;display:grid;place-items:center;padding:24px;text-align:center}
+#start h1{font-size:40px;line-height:1.05;margin:0 0 10px}
+#start p{color:#bbb;max-width:34ch;margin:0 auto 22px}
+#start button{background:var(--acc);color:#000;font-weight:700;font-size:18px;min-height:54px;padding:0 36px;border-radius:14px}
+#start svg{margin-bottom:18px}
+.pin{background:none;border:0}
+.leaflet-tooltip.tip{background:rgba(0,0,0,.78);color:#fff;border:0;font:600 12px Geist,sans-serif;box-shadow:none;padding:2px 6px}
+.leaflet-tooltip.tip::before{display:none}
+</style>
+<div id="start"><div>
+  <svg width="120" height="44" viewBox="0 0 120 44" aria-hidden="true"><rect width="120" height="30" rx="4" fill="#1b1c1f"/><g stroke="#fff" stroke-width="2"><path d="M10 0v8M25 0v5M40 0v8M55 0v5M70 0v8M85 0v5M100 0v8M115 0v5"/></g><path d="M60 30l-7 12h14z" fill="#ff4f00"/><path d="M33 18l-6 10h12z" fill="#2f7dff"/><path d="M88 18l-6 10h12z" fill="#30d158"/></svg>
+  <h1>GeoAR Compass</h1>
+  <p>Point your phone like a camera. Objective markers show on the 6400-mil compass and in the view.</p>
+  <button id="go">Start</button>
+  <p class="note" style="margin-top:16px">Needs camera, location and motion access. Runs over HTTPS only.</p>
+</div></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s);
+const COLORS={red:'#ff3b30',blue:'#2f7dff',yellow:'#ffd60a',green:'#30d158',orange:'#ff9500',purple:'#bf5af2',cyan:'#64d2ff',white:'#f2f2f2'};
+const PRESETS=[
+  {id:'p1',name:'Bristol Bridge',lat:51.4527,lon:-2.5915,color:'blue'},
+  {id:'p2',name:'Stonehenge',lat:51.1789,lon:-1.8262,color:'yellow'},
+  {id:'p3',name:'Bristol Airport',lat:51.3827,lon:-2.7191,color:'green'}
+];
+const RANGES=[1,5,10,25,50,100,250,0];
+const load=(k,d)=>{try{const v=JSON.parse(localStorage.getItem(k));return v??d}catch(e){return d}};
+const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+let markers=load('geoar.markers.v1',null)||PRESETS.map(m=>({...m}));
+const S=Object.assign({range:0,span:1600,fov:60,decl:0},load('geoar.settings.v1',{}));
+const saveM=()=>store('geoar.markers.v1',markers);
+const saveS=()=>store('geoar.settings.v1',S);
+
+/* ---------- geo maths ---------- */
+const R=6371000,rad=d=>d*Math.PI/180,deg=r=>r*180/Math.PI;
+function distBear(a,b){
+  const f1=rad(a.lat),f2=rad(b.lat),dl=rad(b.lon-a.lon);
+  const h=Math.sin((f2-f1)/2)**2+Math.cos(f1)*Math.cos(f2)*Math.sin(dl/2)**2;
+  const d=2*R*Math.asin(Math.min(1,Math.sqrt(h)));
+  const y=Math.sin(dl)*Math.cos(f2),x=Math.cos(f1)*Math.sin(f2)-Math.sin(f1)*Math.cos(f2)*Math.cos(dl);
+  return {d,b:(deg(Math.atan2(y,x))+360)%360};
+}
+const fmtD=d=>d<1000?Math.round(d)+' m':(d<10000?(d/1000).toFixed(2):(d/1000).toFixed(1))+' km';
+const toMil=d=>d*6400/360;
+const pad4=n=>String(Math.round(n)%6400).padStart(4,'0');
+
+/* ---------- state ---------- */
+let pos=null,gpsWatch=null,manualPos=false;
+let heading=null,camElev=0,hSrc='none',lastSensor=0,dragH=0;
+
+function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('show'),2600)}
+
+function visible(){
+  if(!pos)return [];
+  const lim=S.range>0?S.range*1000:Infinity;
+  return markers.map(m=>({m,...distBear(pos,m)})).filter(v=>v.d<=lim).sort((a,b)=>a.d-b.d);
+}
+
+/* ---------- orientation ---------- */
+function setHeading(h){
+  const t=(h+S.decl+360)%360;
+  if(heading==null)heading=t;
+  else{const d=((t-heading+540)%360)-180;heading=(heading+d*0.18+360)%360}
+  lastSensor=performance.now();
+}
+function elevFrom(e){
+  const b=rad(e.beta||0),g=rad(e.gamma||0);
+  return deg(Math.asin(Math.max(-1,Math.min(1,-Math.cos(b)*Math.cos(g)))));
+}
+function onAbs(e){
+  if(e.alpha==null)return;
+  const a=rad(e.alpha),b=rad(e.beta),g=rad(e.gamma);
+  const cA=Math.cos(a),sA=Math.sin(a),sB=Math.sin(b),cG=Math.cos(g),sG=Math.sin(g);
+  // direction the rear camera points, projected onto the ground (W3C DeviceOrientation spec)
+  const vx=-cA*sG-sA*sB*cG,vy=-sA*sG+cA*sB*cG;
+  setHeading((deg(Math.atan2(vx,vy))+360)%360);
+  camElev=camElev*0.8+elevFrom(e)*0.2;hSrc='compass';
+}
+function onRel(e){
+  if(e.webkitCompassHeading!=null){
+    setHeading(e.webkitCompassHeading);
+    camElev=camElev*0.8+elevFrom(e)*0.2;hSrc='compass';
+  }else if(e.absolute&&!('ondeviceorientationabsolute' in window))onAbs(e);
+}
+
+/* ---------- start ---------- */
+async function start(){
+  $('#start').hidden=true;
+  try{
+    if(typeof DeviceOrientationEvent!=='undefined'&&typeof DeviceOrientationEvent.requestPermission==='function')
+      await DeviceOrientationEvent.requestPermission();
+  }catch(e){}
+  if('ondeviceorientationabsolute' in window)addEventListener('deviceorientationabsolute',onAbs);
+  addEventListener('deviceorientation',onRel);
+  try{
+    const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280}},audio:false});
+    $('#cam').srcObject=s;
+  }catch(e){toast('Camera unavailable: showing HUD only')}
+  startGps();
+}
+function startGps(){
+  if(!navigator.geolocation){toast('No GPS: set your position on the map');return}
+  manualPos=false;
+  if(gpsWatch!=null)navigator.geolocation.clearWatch(gpsWatch);
+  gpsWatch=navigator.geolocation.watchPosition(p=>{
+    if(manualPos)return;
+    pos={lat:p.coords.latitude,lon:p.coords.longitude,acc:p.coords.accuracy};
+    updateMapSelf();
+  },()=>toast('Location blocked: set your position on the map'),{enableHighAccuracy:true,maximumAge:2000,timeout:20000});
+}
+$('#go').onclick=start;
+if('serviceWorker' in navigator&&location.protocol==='https:'&&location.hostname!=='localhost')navigator.serviceWorker.register('sw.js').catch(()=>{});
+
+/* ---------- HUD ---------- */
+const cv=$('#hud'),cx=cv.getContext('2d');let W=0,H=0,sT=0,sB=0;
+function size(){
+  const d=devicePixelRatio||1;W=innerWidth;H=innerHeight;cv.width=W*d;cv.height=H*d;cx.setTransform(d,0,0,d,0,0);
+  const cs=getComputedStyle($('#safe'));sT=parseFloat(cs.paddingTop)||0;sB=parseFloat(cs.paddingBottom)||0;
+}
+addEventListener('resize',size);size();
+
+const CARD={0:'N',800:'NE',1600:'E',2400:'SE',3200:'S',4000:'SW',4800:'W',5600:'NW'};
+function tri(x,y,s,dir){cx.beginPath();if(dir==='down'){cx.moveTo(x-s,y-s);cx.lineTo(x+s,y-s);cx.lineTo(x,y+s*.6)}else if(dir==='left'){cx.moveTo(x-s*.7,y);cx.lineTo(x+s*.6,y-s);cx.lineTo(x+s*.6,y+s)}else{cx.moveTo(x+s*.7,y);cx.lineTo(x-s*.6,y-s);cx.lineTo(x-s*.6,y+s)}cx.closePath();cx.fill();cx.stroke()}
+function label(t,x,y,font,col){cx.font=font;cx.lineJoin='round';cx.lineWidth=3;cx.strokeStyle='rgba(0,0,0,.85)';cx.strokeText(t,x,y);cx.fillStyle=col||'#fff';cx.fillText(t,x,y)}
+
+function draw(){
+  requestAnimationFrame(draw);
+  if($('#ar').hidden)return;
+  cx.clearRect(0,0,W,H);
+  const live=performance.now()-lastSensor<3000;
+  const h=live?heading:dragH;
+  const hm=toMil(h);
+  const span=+S.span,ppm=W/span;
+  const y0=sT+6,sh=78;
+
+  /* compass line (thin, gently curved like a visor HUD) */
+  const yc=sT+64,A=16,yL=x=>yc-A*((x-W/2)/(W/2))**2;
+  const g=cx.createLinearGradient(0,0,0,yc+50);g.addColorStop(0,'rgba(0,0,0,.55)');g.addColorStop(1,'rgba(0,0,0,0)');
+  cx.fillStyle=g;cx.fillRect(0,0,W,yc+50);
+  const relX=mil=>W/2+((((mil-hm)%6400)+9600)%6400-3200)*ppm;
+  const gaps=[[W/2-46,W/2+46]],cards=[];
+  for(const k in CARD){const x=relX(+k);if(x>16&&x<W-16){const big=k%1600===0;cards.push({x,t:CARD[k],big,k:+k});gaps.push([x-(big?13:17),x+(big?13:17)])}}
+  gaps.sort((p,q)=>p[0]-q[0]);
+  cx.strokeStyle='rgba(255,255,255,.85)';cx.lineWidth=1.5;cx.beginPath();
+  let pen=false;
+  for(let x=10;x<=W-10;x+=6){
+    const inGap=gaps.some(([l,r])=>x>l&&x<r);
+    if(inGap){pen=false;continue}
+    pen?cx.lineTo(x,yL(x)):cx.moveTo(x,yL(x));pen=true;
+  }
+  cx.stroke();
+  cx.strokeRect(4,yL(10)-4,8,8);cx.strokeRect(W-12,yL(W-10)-4,8,8);
+  /* ticks and mil numbers */
+  cx.textAlign='center';cx.textBaseline='middle';
+  const s0=Math.floor((hm-span/2)/100)*100,step=span>1600?800:400;
+  for(let m=s0;m<=hm+span/2+100;m+=100){
+    const x=W/2+(m-hm)*ppm,mm=((m%6400)+6400)%6400;
+    if(x<16||x>W-16||gaps.some(([l,r])=>x>l-2&&x<r+2))continue;
+    const y=yL(x),len=mm%step===0?7:3;
+    cx.strokeStyle='rgba(255,255,255,.7)';cx.lineWidth=1;cx.beginPath();cx.moveTo(x,y);cx.lineTo(x,y-len);cx.stroke();
+    if(mm%step===0)label(pad4(mm),x,y-16,'500 10px Geist,sans-serif','rgba(255,255,255,.75)');
+  }
+  for(const c of cards)label(c.t,c.x,yL(c.x)+1,(c.big?'700 16px':'700 12px')+' Geist,sans-serif',c.k===0?'#ff4f00':'#fff');
+  /* centre heading box */
+  cx.strokeStyle='#fff';cx.lineWidth=1.5;cx.fillStyle='rgba(0,0,0,.35)';
+  cx.beginPath();cx.rect(W/2-42,yc-15,84,30);cx.fill();cx.stroke();
+  label(pad4(hm),W/2-6,yc+1,'600 17px Geist,sans-serif','#fff');
+  label('mil',W/2+27,yc+3,'500 10px Geist,sans-serif','#bbb');
+  cx.fillStyle='#fff';cx.beginPath();cx.moveTo(W/2-5,yc-25);cx.lineTo(W/2+5,yc-25);cx.lineTo(W/2,yc-19);cx.closePath();cx.fill();
+  label(h.toFixed(0).padStart(3,'0')+'° '+(S.decl?'true':'mag'),W/2,yc+26,'500 11px Geist,sans-serif','rgba(255,255,255,.7)');
+
+  /* markers on the compass line */
+  const vis=visible();let L=0,Rt=0,lastLab=-1e9;
+  const dia=(x,y,s,fill,col)=>{cx.beginPath();cx.moveTo(x,y-s);cx.lineTo(x+s,y);cx.lineTo(x,y+s);cx.lineTo(x-s,y);cx.closePath();if(fill){cx.fillStyle=col;cx.fill()}else{cx.strokeStyle=col;cx.stroke()}};
+  for(const v of vis.slice().sort((a,b)=>toMil(a.b)-toMil(b.b))){
+    const rel=((toMil(v.b)-hm+9600)%6400)-3200,col=COLORS[v.m.color]||'#fff';
+    if(Math.abs(rel)<=span/2){
+      const x=W/2+rel*ppm,y=Math.abs(x-W/2)<46?yc-15:yL(x);
+      cx.save();cx.shadowColor=col;cx.shadowBlur=8;dia(x,y,6,true,col);cx.restore();
+      cx.font='600 10px Geist,sans-serif';const t=v.m.name,w=cx.measureText(t).width;
+      if(x-w/2>lastLab+6&&Math.abs(x-W/2)>48){label(t,x,y+16,'600 10px Geist,sans-serif',col);lastLab=x+w/2}
+    }else{
+      const left=rel<0,x=left?22+L*12:W-22-Rt*12;left?L++:Rt++;
+      cx.fillStyle=col;cx.strokeStyle='#000';cx.lineWidth=1;tri(x,yL(x)+14,6,left?'left':'right');
+    }
+  }
+
+  /* in-view objective markers */
+  const pxDeg=W/S.fov,parts=d=>d<1000?[String(Math.round(d)),'M']:[d<100000?(d/1000).toFixed(1):String(Math.round(d/1000)),'KM'];
+  for(const v of vis.slice().reverse()){
+    const rd=((v.b-h+540)%360)-180;
+    if(Math.abs(rd)>S.fov/2+4)continue;
+    const x=W/2+rd*pxDeg;
+    const y=Math.max(yc+90,Math.min(H-sB-170,H/2+camElev*pxDeg));
+    const col=COLORS[v.m.color]||'#fff',s=v.d<1000?24:v.d<20000?21:18;
+    cx.save();cx.shadowColor='rgba(0,0,0,.6)';cx.shadowBlur=6;
+    cx.lineWidth=3;dia(x,y,s,false,col);dia(x,y,s*.45,true,col);cx.restore();
+    const [num,unit]=parts(v.d);cx.textAlign='left';cx.textBaseline='alphabetic';
+    label(v.m.name.toUpperCase(),x+s+12,y-8,'700 14px Geist,sans-serif','#fff');
+    label(num,x+s+12,y+22,'700 32px Geist,sans-serif',col);
+    cx.font='700 32px Geist,sans-serif';const nw=cx.measureText(num).width;
+    label(unit,x+s+16+nw,y+21,'700 12px Geist,sans-serif',col);
+    label(pad4(toMil(v.b))+' mil',x+s+12,y+38,'500 11px Geist,sans-serif','rgba(255,255,255,.8)');
+    cx.textAlign='center';
+  }
+  cx.textBaseline='alphabetic';
+  if(!pos)label('Waiting for position…',W/2,H/2,'600 16px Geist,sans-serif','#fff');
+  if(!live&&performance.now()>5000)label('No compass: drag left or right to turn',W/2,H-sB-100,'500 13px Geist,sans-serif','#ffd60a');
+
+  status(vis.length,live);
+}
+let stT=0;
+function status(n,live){
+  const now=performance.now();if(now-stT<500)return;stT=now;
+  const p=!pos?'No position':manualPos?'Manual position':'GPS ±'+Math.round(pos.acc||0)+' m';
+  $('#status').textContent=p+' · '+(live?'Compass':'No compass')+' · '+n+'/'+markers.length+' in range';
+}
+requestAnimationFrame(draw);
+
+/* drag to turn (desktop testing or no compass) */
+let dragX=null;
+cv.addEventListener('pointerdown',e=>{dragX=e.clientX;cv.setPointerCapture(e.pointerId)});
+cv.addEventListener('pointermove',e=>{if(dragX==null)return;dragH=(dragH-(e.clientX-dragX)*(S.fov/W)+360)%360;dragX=e.clientX});
+cv.addEventListener('pointerup',()=>dragX=null);
+
+/* ---------- map ---------- */
+let map=null,layer=null,selfDot=null,accC=null,rangeC=null,placingSelf=false;
+const pinIcon=c=>L.divIcon({className:'pin',iconSize:[30,40],iconAnchor:[15,39],
+  html:`<svg width="30" height="40" viewBox="0 0 30 40"><path d="M15 39L3.5 17A13 13 0 1 1 26.5 17Z" fill="${COLORS[c]||'#fff'}" stroke="#000" stroke-width="1.5"/><path d="M15 8l6 9h-12z" fill="#000" opacity=".45"/></svg>`});
+function initMap(){
+  if(map)return;
+  map=L.map('map',{zoomControl:false}).setView(pos?[pos.lat,pos.lon]:[51.45,-2.59],pos?14:9);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap contributors'}).addTo(map);
+  L.control.zoom({position:'bottomright'}).addTo(map);
+  layer=L.layerGroup().addTo(map);
+  map.on('click',e=>{
+    if(placingSelf){setManual(e.latlng);return}
+    openDlg(null,e.latlng);
+  });
+  renderMap();updateMapSelf();
+}
+function renderMap(){
+  if(!map)return;layer.clearLayers();
+  for(const m of markers){
+    const mk=L.marker([m.lat,m.lon],{icon:pinIcon(m.color),draggable:true}).addTo(layer);
+    mk.bindTooltip(esc(m.name),{permanent:true,direction:'top',offset:[0,-38],className:'tip'});
+    mk.on('click',()=>openDlg(m));
+    mk.on('dragend',()=>{const ll=mk.getLatLng();m.lat=ll.lat;m.lon=ll.lng;saveM();toast(m.name+' moved')});
+  }
+}
+function updateMapSelf(){
+  if(!map||!pos)return;
+  const ll=[pos.lat,pos.lon];
+  if(!selfDot){
+    accC=L.circle(ll,{radius:pos.acc||10,color:'#2f7dff',weight:1,fillOpacity:.1,interactive:false}).addTo(map);
+    selfDot=L.circleMarker(ll,{radius:8,color:'#fff',weight:3,fillColor:'#2f7dff',fillOpacity:1,interactive:false}).addTo(map);
+    rangeC=L.circle(ll,{radius:1,color:'#ff4f00',weight:2,dashArray:'6 6',fill:false,interactive:false}).addTo(map);
+  }
+  selfDot.setLatLng(ll);accC.setLatLng(ll).setRadius(pos.acc||10);
+  rangeC.setLatLng(ll).setRadius(S.range>0?S.range*1000:1);rangeC.setStyle({opacity:S.range>0?1:0});
+}
+function setManual(ll){
+  placingSelf=false;manualPos=true;pos={lat:ll.lat,lon:ll.lng,acc:0};updateMapSelf();toast('Position set manually');
+}
+
+/* ---------- modes ---------- */
+function mode(m){
+  document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.m===m));
+  $('#ar').hidden=m!=='ar';$('#map').hidden=m!=='map';
+  if(m==='map'){initMap();setTimeout(()=>{map.invalidateSize();if(pos&&!mode.centred){map.setView([pos.lat,pos.lon],14);mode.centred=true}},50)}
+}
+document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>mode(b.dataset.m));
+
+/* ---------- marker dialog ---------- */
+const f=$('#f');let editing=null,draft=null;
+$('#sw').innerHTML=Object.entries(COLORS).map(([k,v])=>`<input type="radio" name="color" id="c-${k}" value="${k}"><label for="c-${k}" style="background:${v}" title="${k}"></label>`).join('');
+function openDlg(m,ll){
+  editing=m||null;draft=m?{lat:m.lat,lng:m.lon}:ll;
+  $('#dlgT').textContent=m?'Edit marker':'New marker';
+  f.name.value=m?m.name:'';
+  (f.querySelector(`#c-${m?m.color:'red'}`)||f.querySelector('#c-red')).checked=true;
+  $('#ll').textContent=draft.lat.toFixed(5)+', '+draft.lng.toFixed(5)+(pos?'  ·  '+fmtD(distBear(pos,{lat:draft.lat,lon:draft.lng}).d)+' from you':'');
+  $('#del').hidden=!m;$('#here').hidden=!!m;
+  $('#dlg').hidden=false;
+}
+const closeDlg=()=>{$('#dlg').hidden=true;editing=null};
+f.addEventListener('submit',e=>{
+  e.preventDefault();
+  const name=f.name.value.trim()||'Marker',color=f.color.value||'red';
+  if(editing){editing.name=name;editing.color=color}
+  else markers.push({id:Date.now().toString(36),name,lat:draft.lat,lon:draft.lng,color});
+  saveM();renderMap();closeDlg();toast(name+' saved');
+});
+$('#del').onclick=()=>{if(!editing)return;const n=editing.name;markers=markers.filter(x=>x!==editing);saveM();renderMap();closeDlg();toast(n+' removed')};
+$('#cancel').onclick=closeDlg;
+$('#here').onclick=()=>{setManual(draft);closeDlg()};
+$('#dlg').addEventListener('click',e=>{if(e.target.id==='dlg')closeDlg()});
+
+/* ---------- menu ---------- */
+function renderMenu(){
+  $('#ranges').innerHTML=RANGES.map(r=>`<button data-r="${r}" class="${S.range===r?'on':''}">${r?r+' km':'All'}</button>`).join('');
+  $('#rangeKm').value=S.range||'';
+  $('#span').value=String(S.span);$('#fov').value=S.fov;$('#fovV').textContent=S.fov;$('#decl').value=S.decl;
+  const lim=S.range>0?S.range*1000:Infinity;
+  $('#list').innerHTML=markers.map((m,i)=>{
+    const db=pos?distBear(pos,m):null;
+    const sub=db?fmtD(db.d)+' · '+pad4(toMil(db.b))+' mils'+(db.d>lim?' · out of range':''):'No position yet';
+    return `<div class="li"><i style="background:${COLORS[m.color]||'#fff'}"></i><div>${esc(m.name)}<br><small>${sub}</small></div><button data-e="${i}">Edit</button></div>`;
+  }).join('')||'<p class="note">No markers. Tap the map to add one.</p>';
+}
+function setRange(r){S.range=Math.max(0,+r||0);saveS();renderMenu();updateMapSelf()}
+$('#burger').onclick=()=>{renderMenu();$('#menu').hidden=false};
+$('#closeMenu').onclick=()=>$('#menu').hidden=true;
+$('#ranges').addEventListener('click',e=>{const b=e.target.closest('button');if(b)setRange(b.dataset.r)});
+$('#rangeKm').addEventListener('change',e=>setRange(e.target.value));
+$('#span').onchange=e=>{S.span=+e.target.value;saveS()};
+$('#fov').oninput=e=>{S.fov=+e.target.value;$('#fovV').textContent=S.fov;saveS()};
+$('#decl').onchange=e=>{S.decl=+e.target.value||0;heading=null;saveS()};
+$('#list').addEventListener('click',e=>{
+  const b=e.target.closest('button[data-e]');if(!b)return;const m=markers[+b.dataset.e];
+  $('#menu').hidden=true;mode('map');setTimeout(()=>{map.setView([m.lat,m.lon],Math.max(map.getZoom(),13));openDlg(m)},80);
+});
+$('#setPos').onclick=()=>{$('#menu').hidden=true;mode('map');placingSelf=true;toast('Tap the map where you are')};
+$('#useGps').onclick=()=>{startGps();toast('Using GPS')};
+$('#exp').onclick=async()=>{const t=JSON.stringify(markers,null,1);$('#io').value=t;try{await navigator.clipboard.writeText(t);toast('Copied')}catch(e){toast('Copy the text from the box')}};
+$('#imp').onclick=()=>{
+  try{const a=JSON.parse($('#io').value);if(!Array.isArray(a))throw 0;
+    markers=a.filter(m=>isFinite(m.lat)&&isFinite(m.lon)).map((m,i)=>({id:String(m.id||Date.now().toString(36)+i),name:String(m.name||'Marker').slice(0,40),lat:+m.lat,lon:+m.lon,color:COLORS[m.color]?m.color:'red'}));
+    saveM();renderMap();renderMenu();toast(markers.length+' markers imported');
+  }catch(e){toast('That is not valid marker JSON')}
+};
+$('#reset').onclick=()=>{markers=markers.filter(m=>!/^p\d$/.test(m.id)).concat(PRESETS.map(m=>({...m})));saveM();renderMap();renderMenu();toast('Demo markers restored')};
+}
+</script>
+</body>
+</html>
